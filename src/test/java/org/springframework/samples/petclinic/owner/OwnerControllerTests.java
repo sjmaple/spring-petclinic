@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.aot.DisabledInAotMode;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -33,6 +34,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
@@ -220,6 +222,35 @@ class OwnerControllerTests {
 			.andExpect(view().name("owners/ownersList"));
 
 		verify(this.owners).findByLastNameStartingWith(eq(""), any(Pageable.class));
+	}
+
+	@Test
+	void citySearchPreservesBothFiltersInNextPageLink() throws Exception {
+		PageRequest firstPage = PageRequest.of(0, 5);
+		PageRequest secondPage = PageRequest.of(1, 5);
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase("Frank", "madison", firstPage))
+			.thenReturn(new PageImpl<>(List.of(george(), george(), george(), george(), george()), firstPage, 6));
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase("Frank", "madison", secondPage))
+			.thenReturn(new PageImpl<>(List.of(george()), secondPage, 6));
+
+		mockMvc.perform(get("/owners").param("lastName", "Frank").param("city", " madison "))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("/owners?page=2&amp;lastName=Frank&amp;city=madison")));
+		mockMvc.perform(get("/owners").param("page", "2").param("lastName", "Frank").param("city", "madison"))
+			.andExpect(status().isOk())
+			.andExpect(model().attribute("currentPage", 2))
+			.andExpect(view().name("owners/ownersList"));
+	}
+
+	@Test
+	void cityOnlySearchPreservesFilterWhenPageIsOutOfBounds() throws Exception {
+		PageRequest secondPage = PageRequest.of(1, 5);
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase("", "Madison", secondPage))
+			.thenReturn(new PageImpl<>(List.of(), secondPage, 1));
+
+		mockMvc.perform(get("/owners").param("page", "2").param("city", "Madison"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrl("/owners?page=1&city=Madison"));
 	}
 
 	@Test

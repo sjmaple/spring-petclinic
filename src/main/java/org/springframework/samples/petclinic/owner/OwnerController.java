@@ -94,28 +94,24 @@ class OwnerController {
 	@GetMapping("/owners")
 	public String processFindForm(@RequestParam(defaultValue = "1") int page, Owner owner, BindingResult result,
 			Model model, RedirectAttributes redirectAttributes) {
-		// allow parameterless GET request for /owners to return all records
-		String lastName = owner.getLastName();
-		if (lastName == null) {
-			lastName = ""; // empty string signifies broadest possible search
-		}
-		else {
-			lastName = lastName.strip();
-		}
-
-		// find owners by last name
-		Page<Owner> ownersResults = findPaginatedForOwnersLastName(page, lastName);
+		// A parameterless GET still lists all owners.
+		String lastName = normalizeFilter(owner.getLastName());
+		String city = normalizeFilter(owner.getCity());
+		Page<Owner> ownersResults = findPaginatedOwners(page, lastName, city);
 		if (page < 1 || page > Math.max(ownersResults.getTotalPages(), 1)) {
 			redirectAttributes.addAttribute("page", 1);
 			if (!lastName.isEmpty()) {
 				redirectAttributes.addAttribute("lastName", lastName);
+			}
+			if (!city.isEmpty()) {
+				redirectAttributes.addAttribute("city", city);
 			}
 			return "redirect:/owners";
 		}
 
 		if (ownersResults.isEmpty()) {
 			// no owners found
-			result.rejectValue("lastName", "notFound", "not found");
+			result.rejectValue(city.isEmpty() ? "lastName" : "city", "notFound", "not found");
 			return "owners/findOwners";
 		}
 
@@ -126,6 +122,8 @@ class OwnerController {
 		}
 
 		// multiple owners found
+		model.addAttribute("searchLastName", lastName);
+		model.addAttribute("searchCity", city);
 		return addPaginationModel(page, model, ownersResults);
 	}
 
@@ -138,11 +136,16 @@ class OwnerController {
 		return "owners/ownersList";
 	}
 
-	private Page<Owner> findPaginatedForOwnersLastName(int page, String lastname) {
+	private static String normalizeFilter(String value) {
+		return value == null ? "" : value.strip();
+	}
+
+	private Page<Owner> findPaginatedOwners(int page, String lastName, String city) {
 		int pageSize = 5;
 		int validatedPage = Math.max(page, 1);
 		Pageable pageable = PageRequest.of(validatedPage - 1, pageSize);
-		return owners.findByLastNameStartingWith(lastname, pageable);
+		return city.isEmpty() ? owners.findByLastNameStartingWith(lastName, pageable)
+				: owners.findByLastNameStartingWithAndCityIgnoreCase(lastName, city, pageable);
 	}
 
 	@GetMapping("/owners/{ownerId}/edit")
