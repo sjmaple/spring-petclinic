@@ -1,0 +1,8 @@
+schemaVersion: 1
+reviewMode: standard
+lenses:
+  - ref: tessl/code-review@0.5.0#review-correctness-and-data-integrity
+  - ref: ./review-lenses/owner-search/SKILL.md
+    globs:
+      - 'src/main/java/**/owner/OwnerController.java'
+      - 'src/main/resources/templates/owners/*.html'
