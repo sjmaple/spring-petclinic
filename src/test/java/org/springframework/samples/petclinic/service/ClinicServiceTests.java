@@ -96,6 +96,18 @@ class ClinicServiceTests {
 	}
 
 	@Test
+	void shouldFindOwnersByLastNameAndCityIgnoringCase() {
+		Page<Owner> owners = this.owners.findByLastNameStartingWithAndCityIgnoreCase("", "mADISON", pageable);
+		assertThat(owners).hasSize(4);
+
+		owners = this.owners.findByLastNameStartingWithAndCityIgnoreCase("Davis", "windsor", pageable);
+		assertThat(owners).extracting(Owner::getFirstName).containsExactly("Harold");
+
+		owners = this.owners.findByLastNameStartingWithAndCityIgnoreCase("Davis", "Madison", pageable);
+		assertThat(owners).isEmpty();
+	}
+
+	@Test
 	void shouldFindSingleOwnerWithPet() {
 		Optional<Owner> optionalOwner = this.owners.findById(1);
 		assertThat(optionalOwner).isPresent();
