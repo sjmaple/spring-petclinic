@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.aot.DisabledInAotMode;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -32,7 +33,11 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
@@ -44,6 +49,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -232,6 +238,118 @@ class OwnerControllerTests {
 			.andExpect(model().attributeHasFieldErrorCode("owner", "lastName", "notFound"))
 			.andExpect(view().name("owners/findOwners"));
 
+	}
+
+	@Test
+	void processFindFormByCityIgnoresCaseAndSurroundingWhitespace() throws Exception {
+		Page<Owner> tasks = new PageImpl<>(List.of(george()));
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase(eq(""), eq("madison"), any(Pageable.class)))
+			.thenReturn(tasks);
+
+		mockMvc.perform(get("/owners?page=1").param("city", "  madison "))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(view().name("redirect:/owners/" + TEST_OWNER_ID));
+
+		verify(this.owners).findByLastNameStartingWithAndCityIgnoreCase(eq(""), eq("madison"), any(Pageable.class));
+	}
+
+	@Test
+	void processFindFormByLastNameAndCity() throws Exception {
+		Page<Owner> tasks = new PageImpl<>(List.of(george()));
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase(eq("Franklin"), eq("Madison"),
+				any(Pageable.class)))
+			.thenReturn(tasks);
+
+		mockMvc.perform(get("/owners?page=1").param("lastName", "Franklin").param("city", "Madison"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(view().name("redirect:/owners/" + TEST_OWNER_ID));
+	}
+
+	@Test
+	void processFindFormWithBlankCityKeepsLastNameOnlySearch() throws Exception {
+		mockMvc.perform(get("/owners?page=1").param("lastName", "Franklin").param("city", "   "))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(view().name("redirect:/owners/" + TEST_OWNER_ID));
+
+		verify(this.owners).findByLastNameStartingWith(eq("Franklin"), any(Pageable.class));
+		verify(this.owners, never()).findByLastNameStartingWithAndCityIgnoreCase(anyString(), anyString(),
+				any(Pageable.class));
+	}
+
+	@Test
+	void processFindFormNoOwnersFoundInCity() throws Exception {
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase(eq("Franklin"), eq("Nowhere"),
+				any(Pageable.class)))
+			.thenReturn(new PageImpl<>(List.of()));
+
+		mockMvc.perform(get("/owners?page=1").param("lastName", "Franklin").param("city", "Nowhere"))
+			.andExpect(status().isOk())
+			.andExpect(model().attributeHasFieldErrorCode("owner", "lastName", "notFound"))
+			.andExpect(view().name("owners/findOwners"));
+	}
+
+	@Test
+	void processFindFormRedirectsOutOfBoundsPageToFirstPageKeepingCity() throws Exception {
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase(eq("Franklin"), eq("Madison"),
+				any(Pageable.class)))
+			.thenReturn(new PageImpl<>(List.of(george())));
+
+		for (int page : List.of(0, 2)) {
+			mockMvc
+				.perform(get("/owners").param("page", Integer.toString(page))
+					.param("lastName", "Franklin")
+					.param("city", " Madison "))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(redirectedUrl("/owners?page=1&lastName=Franklin&city=Madison"));
+		}
+	}
+
+	@Test
+	void processFindFormPaginationLinksKeepFilters() throws Exception {
+		List<Owner> pageOne = List.of(george(), new Owner(), new Owner(), new Owner(), new Owner());
+		List<Owner> pageTwo = List.of(george(), new Owner());
+		when(this.owners.findByLastNameStartingWithAndCityIgnoreCase(eq("F"), eq("madison"), any(Pageable.class)))
+			.thenAnswer(invocation -> {
+				Pageable pageable = invocation.getArgument(2);
+				return new PageImpl<>(pageable.getPageNumber() == 0 ? pageOne : pageTwo, pageable, 7);
+			});
+
+		String firstPage = mockMvc.perform(get("/owners").param("lastName", "F").param("city", " madison "))
+			.andExpect(status().isOk())
+			.andExpect(view().name("owners/ownersList"))
+			.andExpect(content().string(containsString("href=\"/owners?page=2&amp;lastName=F&amp;city=madison\"")))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+
+		Matcher pageTwoLink = Pattern.compile("href=\"(/owners\\?page=2[^\"]*)\"").matcher(firstPage);
+		assertThat(pageTwoLink.find()).isTrue();
+		String pageTwoUrl = pageTwoLink.group(1).replace("&amp;", "&");
+
+		mockMvc.perform(get(pageTwoUrl))
+			.andExpect(status().isOk())
+			.andExpect(view().name("owners/ownersList"))
+			.andExpect(model().attribute("currentPage", 2))
+			.andExpect(content().string(containsString("href=\"/owners?page=1&amp;lastName=F&amp;city=madison\"")));
+
+		verify(this.owners).findByLastNameStartingWithAndCityIgnoreCase(eq("F"), eq("madison"),
+				eq(PageRequest.of(1, 5)));
+	}
+
+	@Test
+	void processFindFormPaginationLinksWithBlankFiltersKeepBroadestSearch() throws Exception {
+		Page<Owner> tasks = new PageImpl<>(List.of(george(), new Owner()), PageRequest.of(0, 5), 7);
+		when(this.owners.findByLastNameStartingWith(eq(""), any(Pageable.class))).thenReturn(tasks);
+
+		mockMvc.perform(get("/owners").param("city", ""))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("href=\"/owners?page=2&amp;lastName=&amp;city=\"")));
+
+		mockMvc.perform(get("/owners?page=2&lastName=&city=")).andExpect(status().isOk());
+
+		verify(this.owners).findByLastNameStartingWith(eq(""), eq(PageRequest.of(1, 5)));
+		verify(this.owners, never()).findByLastNameStartingWithAndCityIgnoreCase(anyString(), anyString(),
+				any(Pageable.class));
 	}
 
 	@Test
